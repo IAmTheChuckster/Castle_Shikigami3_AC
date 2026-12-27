@@ -1008,6 +1008,8 @@ static float g_fxpos[3];        /* ship position this frame */
 static float g_fxat[2], g_fxup[2];  /* on screen: the ship, and the game's "up" per 1/480 of the picture */
 static int g_fxseen, g_fxhits;
 
+static void coin_after_draw(IDirect3DDevice8 *dev);
+
 typedef HRESULT (STDMETHODCALLTYPE *Draw_t)(IDirect3DDevice8 *, D3DPRIMITIVETYPE, UINT, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *DrawIdx_t)(IDirect3DDevice8 *, D3DPRIMITIVETYPE, UINT, UINT, UINT, UINT);
 typedef HRESULT (STDMETHODCALLTYPE *DrawUP_t)(IDirect3DDevice8 *, D3DPRIMITIVETYPE, UINT, const void *, UINT);
@@ -1081,7 +1083,7 @@ static void fx_end(IDirect3DDevice8 *dev, const DWORD saved[4]) {
     IDirect3DDevice8_SetTextureStageState(dev, 1, D3DTSS_COLOROP, saved[2]);
     IDirect3DDevice8_SetRenderState(dev, D3DRS_TEXTUREFACTOR, saved[3]);
 }
-#define FX_WRAP(match, call) do { DWORD s[4]; const int on = g_fx > FX_FRAMES - FX_WHITE && (match) && fx_begin(dev, s); const HRESULT hr = call; if (on) fx_end(dev, s); return hr; } while (0)
+#define FX_WRAP(match, call) do { DWORD s[4]; const int on = g_fx > FX_FRAMES - FX_WHITE && (match) && fx_begin(dev, s); const HRESULT hr = call; if (on) fx_end(dev, s); coin_after_draw(dev); return hr; } while (0)
 static HRESULT STDMETHODCALLTYPE hDraw(IDirect3DDevice8 *dev, D3DPRIMITIVETYPE t, UINT a, UINT b)
 { FX_WRAP(t != D3DPT_POINTLIST && b * 3 >= FX_MIN_VERTS && fx_near_vb(dev, a, b, 0), oDraw(dev, t, a, b)); }
 static HRESULT STDMETHODCALLTYPE hDrawIdx(IDirect3DDevice8 *dev, D3DPRIMITIVETYPE t, UINT a, UINT b, UINT c, UINT d)
@@ -1426,17 +1428,18 @@ static void ms_draw(IDirect3DDevice8 *dev)
     ms_quad(dev, g_mstex, 400.0f, 320.0f);
 }
 
-static void ms_quad(IDirect3DDevice8 *dev, IDirect3DTexture8 *tex, float w, float cy)
+/* a textured quad given in upright 480x640 coordinates, with its part of the texture */
+static void up_quad(IDirect3DDevice8 *dev, IDirect3DTexture8 *tex, float X0, float Y0, float X1, float Y1,
+                    float u0, float v0, float u1, float v1)
 {
     DWORD block = 0;
     if (FAILED(IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &block))) return;
     /* The game draws its upright 480x640 picture on its side in the 640x480 frame: upright (X, Y) is frame (640 - Y, X). */
-    const float h = w * MS_TH / MS_TW, cx = 240.0f;
-    const float X0 = cx - w / 2, X1 = cx + w / 2, Y0 = cy - h / 2, Y1 = cy + h / 2;
     const MSVERT q[4] = {
-        { 640.0f - Y0 - 0.5f, X0 - 0.5f, 0, 1, 0, 0 }, { 640.0f - Y0 - 0.5f, X1 - 0.5f, 0, 1, 1, 0 },
-        { 640.0f - Y1 - 0.5f, X0 - 0.5f, 0, 1, 0, 1 }, { 640.0f - Y1 - 0.5f, X1 - 0.5f, 0, 1, 1, 1 } };
-    if (SUCCEEDED(IDirect3DDevice8_BeginScene(dev))) {
+        { 640.0f - Y0 - 0.5f, X0 - 0.5f, 0, 1, u0, v0 }, { 640.0f - Y0 - 0.5f, X1 - 0.5f, 0, 1, u1, v0 },
+        { 640.0f - Y1 - 0.5f, X0 - 0.5f, 0, 1, u0, v1 }, { 640.0f - Y1 - 0.5f, X1 - 0.5f, 0, 1, u1, v1 } };
+    {
+        const int began = SUCCEEDED(IDirect3DDevice8_BeginScene(dev));   /* fails inside the game's scene: fine */
         IDirect3DDevice8_SetVertexShader(dev, D3DFVF_XYZRHW | D3DFVF_TEX1);
         IDirect3DDevice8_SetPixelShader(dev, 0);
         IDirect3DDevice8_SetTexture(dev, 0, (IDirect3DBaseTexture8 *)tex);
@@ -1464,10 +1467,16 @@ static void ms_quad(IDirect3DDevice8 *dev, IDirect3DTexture8 *tex, float w, floa
         IDirect3DDevice8_SetRenderState(dev, D3DRS_FILLMODE, D3DFILL_SOLID);
         IDirect3DDevice8_SetRenderState(dev, D3DRS_COLORWRITEENABLE, 0xF);
         IDirect3DDevice8_DrawPrimitiveUP(dev, D3DPT_TRIANGLESTRIP, 2, q, sizeof(MSVERT));
-        IDirect3DDevice8_EndScene(dev);
+        if (began) IDirect3DDevice8_EndScene(dev);
     }
     IDirect3DDevice8_ApplyStateBlock(dev, block);
     IDirect3DDevice8_DeleteStateBlock(dev, block);
+}
+
+static void ms_quad(IDirect3DDevice8 *dev, IDirect3DTexture8 *tex, float w, float cy)
+{
+    const float h = w * MS_TH / MS_TW, cx = 240.0f;
+    up_quad(dev, tex, cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2, 0, 0, 1, 1);
 }
 
 /* Dramatic Change Mode: the partner pick and the character swap.
@@ -1796,6 +1805,199 @@ static void fx_sparkles(IDirect3DDevice8 *dev)
     IDirect3DDevice8_DeleteStateBlock(dev, block);
 }
 
+/* Dramatic Change Mode scoring: a coin counter where the 2P prompt was. Each coin collected is
+ * worth 1000 times the multiplier in force at that moment (ship +0xFC, 1 to 8), and at the stage
+ * result the total drains into the score. */
+static DWORD g_coincount;
+
+typedef void (__attribute__((thiscall)) *coin_msg_fn)(void *coins, int msg, BYTE *coin);
+
+/* the game's coin handler; message 7 is a ship touching a coin, and +0x74 is set once it is taken */
+static void __attribute__((thiscall)) h_coin_msg(void *coins, int msg, BYTE *coin) {
+    const int live = msg == 7 && coin && !coin[0x74];
+    ((coin_msg_fn)0x4AFD00)(coins, msg, coin);
+    if (live && coin[0x74] && *MS_CHOICE == 1) {
+        BYTE *ship = *(BYTE **)0x6DC608;
+        int times = ship ? *(int *)(ship + 0xFC) : 1;
+        if (times < 1 || times > 8) times = 1;
+        g_coincount += 1000u * (DWORD)times;
+        logf_("coins: +%d = %lu\n", times, g_coincount);
+    }
+}
+
+static void hook_coins(void) {
+    static int done;
+    DWORD old, *slot = (DWORD *)0x62E750;
+    if (done) return;
+    done = 1;
+    if (*slot != 0x4AFD00) { logf_("coins: handler not found\n"); return; }
+    VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old);
+    *slot = (DWORD)h_coin_msg;
+    VirtualProtect(slot, 4, old, &old);
+}
+
+static DWORD g_tally;               /* when the stage result screen was last on show */
+
+typedef int (__attribute__((thiscall)) *result_update_fn)(void *result, int arg);
+
+/* the stage result screen's update; state +0x108 == 2 once it is up, +0x10C counts its frames */
+static int __attribute__((thiscall)) h_result(void *result, int arg) {
+    const int r = ((result_update_fn)0x44D710)(result, arg);
+    if (*(int *)((BYTE *)result + 0x108) == 2 && *(int *)((BYTE *)result + 0x10C) > 60) g_tally = GetTickCount();
+    return r;
+}
+
+typedef void (__attribute__((thiscall)) *set_text_fn)(void *panel, void *label, int x, int y, const char *text);
+
+/* the game's "set this prompt" call, as made by the player 2 panel: blank in Dramatic Change Mode */
+static void __attribute__((thiscall)) h_p2_text(void *panel, void *label, int x, int y, const char *text) {
+    ((set_text_fn)0x4A0750)(panel, label, x, y, *MS_CHOICE == 1 ? "" : text);
+}
+
+static void hook_coins_screen(void) {
+    static int done;
+    DWORD old;
+    if (done) return;
+    done = 1;
+    DWORD *slot = (DWORD *)0x6259F0;
+    if (*slot == 0x44D710) {
+        VirtualProtect(slot, 4, PAGE_EXECUTE_READWRITE, &old);
+        *slot = (DWORD)h_result;
+        VirtualProtect(slot, 4, old, &old);
+    } else logf_("coins: result screen not found\n");
+    int n = 0;
+    for (BYTE *p = (BYTE *)0x4A1830; p < (BYTE *)0x4A1BB8; p++) {      /* every call to 0x4A0750 in the 2P panel */
+        if (*p != 0xE8 || (DWORD)(p + 5) + *(DWORD *)(p + 1) != 0x4A0750) continue;
+        VirtualProtect(p + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+        *(DWORD *)(p + 1) = (DWORD)h_p2_text - (DWORD)(p + 5);
+        VirtualProtect(p + 1, 4, old, &old);
+        FlushInstructionCache(GetCurrentProcess(), p, 5);
+        n++;
+    }
+    logf_("coins: %d 2P prompt calls hooked\n", n);
+}
+
+/* one of the game's 256x256 PNG sheets from Data\Root\Common, as a texture */
+static IDirect3DTexture8 *load_sheet(IDirect3DDevice8 *dev, const WCHAR *name) {
+    IDirect3DTexture8 *tex = NULL;
+    typedef struct { UINT32 version; void *callback; BOOL a, b; } startup_t;
+    typedef struct { UINT w, h; INT stride, format; void *scan0; UINT_PTR reserved; } bits_t;
+    typedef struct { INT x, y, w, h; } rect_t;
+    HMODULE m = LoadLibraryA("gdiplus.dll");
+    if (!m) return NULL;
+    int (WINAPI *start)(ULONG_PTR *, const startup_t *, void *) = (void *)GetProcAddress(m, "GdiplusStartup");
+    int (WINAPI *open)(const WCHAR *, void **) = (void *)GetProcAddress(m, "GdipCreateBitmapFromFile");
+    int (WINAPI *lock)(void *, const rect_t *, UINT, INT, bits_t *) = (void *)GetProcAddress(m, "GdipBitmapLockBits");
+    int (WINAPI *unlock)(void *, bits_t *) = (void *)GetProcAddress(m, "GdipBitmapUnlockBits");
+    int (WINAPI *dispose)(void *) = (void *)GetProcAddress(m, "GdipDisposeImage");
+    WCHAR path[MAX_PATH + 64];
+    DWORD n = GetModuleFileNameW(NULL, path, MAX_PATH);
+    while (n && path[n - 1] != L'\\') n--;
+    lstrcpyW(path + n, L"Data\\Root\\Common\\");
+    lstrcatW(path, name);
+    ULONG_PTR token;
+    const startup_t in = { 1, NULL, FALSE, FALSE };
+    const rect_t all = { 0, 0, 256, 256 };
+    void *image = NULL;
+    bits_t bits;
+    D3DLOCKED_RECT lr;
+    if (!start || !open || !lock || !unlock || !dispose || start(&token, &in, NULL) || open(path, &image)
+        || lock(image, &all, 1, 0x26200A /* 32bpp ARGB */, &bits)) { logf_("coins: no sheet\n"); return NULL; }
+    if (SUCCEEDED(IDirect3DDevice8_CreateTexture(dev, 256, 256, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &tex))) {
+        if (SUCCEEDED(IDirect3DTexture8_LockRect(tex, 0, &lr, NULL, 0))) {
+            for (int y = 0; y < 256; y++)
+                memcpy((BYTE *)lr.pBits + y * lr.Pitch, (BYTE *)bits.scan0 + y * bits.stride, 256 * 4);
+            IDirect3DTexture8_UnlockRect(tex, 0);
+        }
+    }
+    unlock(image, &bits);
+    dispose(image);
+    return tex;
+}
+
+/* The total is printed by the game's own score routine, so it hides and fades with the score.
+ * The coin is drawn by the shim right after the game draws the score's sheet, which keeps it under
+ * the game's screen fades. */
+static int g_coinrun;                /* a Dramatic Change game is under way */
+static int g_coinpending;            /* the score was printed this frame and the coin is still to draw */
+static float g_coiny;                /* top of the score digits, upright 480x640 */
+static IDirect3DTexture8 *g_coinsheet;
+
+typedef void (__attribute__((thiscall)) *score_fn)(void *panel, void *renderer, const float *pos, int tens, int last);
+
+static void __attribute__((thiscall)) h_score(void *panel, void *renderer, const float *pos, int tens, int last) {
+    ((score_fn)0x49E4F0)(panel, renderer, pos, tens, last);
+    if (!g_coinrun || *MS_CHOICE != 1) return;
+    int len = 1;
+    for (DWORD v = g_coincount; v >= 10; v /= 10) len++;
+    /* the routine right-aligns in ten places of 14; put the first digit 106 right of the centre */
+    const float at[2] = { 106.0f - 14.0f * (10 - len), pos[1] };
+    ((score_fn)0x49E4F0)(panel, renderer, at, (int)(g_coincount / 10), (int)(g_coincount % 10));
+    g_coiny = pos[1] + 320.0f;
+    g_coinpending = 1;
+}
+
+static void hook_score(void) {
+    static int done;
+    BYTE *p = (BYTE *)0x4A1733;          /* player 1's score */
+    DWORD old;
+    if (done) return;
+    done = 1;
+    if (*p != 0xE8 || (DWORD)(p + 5) + *(DWORD *)(p + 1) != 0x49E4F0) { logf_("coins: score call not found\n"); return; }
+    VirtualProtect(p + 1, 4, PAGE_EXECUTE_READWRITE, &old);
+    *(DWORD *)(p + 1) = (DWORD)h_score - (DWORD)(p + 5);
+    VirtualProtect(p + 1, 4, old, &old);
+    FlushInstructionCache(GetCurrentProcess(), p, 5);
+}
+
+/* The score is printed from the HUD sheet (bars, digits, life and bomb gauges): the one 512x256
+ * 32-bit texture in a stage. */
+static int is_score_sheet(IDirect3DBaseTexture8 *base) {
+    D3DSURFACE_DESC desc;
+    return IDirect3DBaseTexture8_GetType(base) == D3DRTYPE_TEXTURE
+        && SUCCEEDED(IDirect3DTexture8_GetLevelDesc((IDirect3DTexture8 *)base, 0, &desc))
+        && desc.Width == 512 && desc.Height == 256 && desc.Format == D3DFMT_A8R8G8B8;
+}
+
+static void coin_after_draw(IDirect3DDevice8 *dev) {
+    static unsigned frame;
+    IDirect3DBaseTexture8 *base = NULL;
+    if (!g_coinpending || !g_coinsheet) return;
+    if (FAILED(IDirect3DDevice8_GetTexture(dev, 0, &base)) || !base) return;
+    const int score = is_score_sheet(base);
+    IDirect3DBaseTexture8_Release(base);
+    if (!score) return;
+    g_coinpending = 0;                                           /* first: drawing comes back through here */
+    const int f = (frame++ / 4) % 16;                            /* one turn of the coin: 16 cells */
+    up_quad(dev, g_coinsheet, 314, g_coiny - 11, 336, g_coiny + 11,
+            (f % 8) / 8.0f, (f / 8) / 8.0f, (f % 8 + 1) / 8.0f, (f / 8 + 1) / 8.0f);
+}
+
+static void coin_overlay(IDirect3DDevice8 *dev)
+{
+    static int selecting, loaded;
+    if (!ms_patched()) return;
+    hook_coins();
+    hook_coins_screen();
+    hook_score();
+    if (!loaded) { loaded = 1; g_coinsheet = load_sheet(dev, L"item.bin"); }
+    if (g_insel && !selecting) { g_coincount = 0; g_coinrun = 1; }     /* character select: a new game */
+    selecting = g_insel;
+    if (!g_coinrun || g_insel || *MS_CHOICE != 1 || !*(BYTE **)0x6DC608) return;
+
+    /* stage result: move the total into the score, a little each frame */
+    static DWORD step;
+    const int tally = g_tally && GetTickCount() - g_tally < 200;
+    if (tally && g_coincount) {
+        if (!step) step = (g_coincount / 1000 / 90 + 1) * 1000;    /* about a second and a half */
+        const DWORD move = step < g_coincount ? step : g_coincount;
+        typedef void (__attribute__((thiscall)) *add_score_fn)(void *mgr, int player, int points);
+        ((add_score_fn)0x48F980)((void *)0x714DF8, 0, (int)move);
+        g_coincount -= move;
+    }
+    if (!g_coincount) step = 0;
+}
+
 static void menu_overlay(IDirect3DDevice8 *dev)
 {
     static unsigned prev;
@@ -1820,6 +2022,7 @@ static void menu_overlay(IDirect3DDevice8 *dev)
 static HRESULT STDMETHODCALLTYPE hPresent(IDirect3DDevice8 *dev, const RECT *src, const RECT *dst, HWND wnd, const RGNDATA *rgn)
 {
     fx_sparkles(dev);
+    coin_overlay(dev);
     menu_overlay(dev);
     dc_tick();                                                      // into the game's frame, so it turns with it
     if (g_rotwnd && rot_blit(dev)) { frame_limit(); return D3D_OK; }       // turned and drawn on the window instead of presenting

@@ -4,7 +4,7 @@ Everything needed to build and keep working on this project. Update this file wh
 
 ## Current State
 
-- **What this repo is:** a PC shim (`d3d8.dll`) that runs your own copy of Castle of Shikigami 3 (Shikigami no Shiro III, Taito Type X) on a normal Windows PC. Source is in `shim_src/`, the built DLL in `release/`. There is no Arrange Mode / game patch yet.
+- **What this repo is:** a PC shim (`d3d8.dll`) that runs your own copy of Castle of Shikigami 3 (Shikigami no Shiro III, Taito Type X) on a normal Windows PC. Source is in `shim_src/`; the built DLL goes to `work/build/` and is embedded in `index.html`. There is no Arrange Mode / game patch yet.
 - **Tested by the user:** the game boots with the shim; rotation (software, see below) looks right in 3D (2026-12-20, "looks fixed").
 - **Tested by Claude:** boots to the logo, JVS handshake completes and the game polls inputs, scanlines turn on, windowed `Rotation=90` draws upright with scanlines.
 - **Not tested:** all four buttons in the game, saves being written, fullscreen (either kind) on other setups, rotation CPU cost at fullscreen sizes, the test menu, player 2.
@@ -95,11 +95,16 @@ All in `shim.c` (`dc_tick`), only when the patched exe is running and the choice
   - **Auto-collect (run 2026-12-26):** for 90 frames after a swap, each coin in list `0x704AD8` whose pop-out has ended (float at +0x60 >= 0) is put in state 2 (+0x48) aimed at the ship (+0x68, index +0x6C). Coins grabbed during the pop-out never become collectable and pile up on the ship.
   - **No warp (run 2026-12-26):** the arrival update `0x4B86D0` (state 2; vtable slots 0x62D06C... 0x62DBF4) rewrites the position each frame before drawing, so the shim wraps those slots and writes the old position after it. Writing at Present is too late. Life (ship +0xF4) is carried to the new ship (it used to reset to 3). Swapping is only allowed in ship state (+0xF0) 3, normal play. Jumping straight to state 8 instead of letting the entry finish brings up CONTINUE. Bombs (ship +0xF8) are carried over too.
   - **Bomb on hit:** the game itself adds a bomb (cap 5) at `0x4B8685` when a hit costs a life. The user chose to keep this.
+  - **Coin counter (DC, 2026-12-27):** coin handler vtable slot `0x62E750` (`0x4AFD00`, msg 7 = pickup, coin +0x74 set when taken) is wrapped; each pickup adds 1000 x ship +0xFC. The total is printed by the game's score routine `0x49E4F0` (the player 1 call at `0x4A1733` is wrapped), so it hides and fades with the score. The coin (`Common/item.bin`) is drawn by the shim right after the game draws its HUD sheet (the 512x256 A8R8G8B8 texture), which keeps it under screen fades. `Common/score0.bin` is not the score's sheet.
+    - The 2P prompt is blanked by redirecting the `0x4A0750` calls inside `0x4A1830..0x4A1BB8`.
+    - Stage result: update `0x44D710` (vtable slot `0x6259F0`); while state +0x108 == 2 and frames +0x10C > 60 the total drains into the score via `0x48F980(0x714DF8, 0, points)`. **The drain has not been run** (needs a boss kill). Attract demo and stage 2 untested.
 - **Dialogue:** a code cave at `0x48EEFA` ORs the partner's bit into the lookup when only one player is in. Seen: Reika + Batu play their pair conversation.
 - **Swap:** button 5 in play calls `0x49BF50` with the other character, keeping the colour, then vtable `+0x34` `(1,0)` and `(2,0)`.
 - **Crash after a swap (fixed in code, not yet run):** homing objects cache the ship pointer at `[obj+0x68]` (stored at `0x4AFA30`); the swap frees that ship and the vcall at `0x4AFC09` jumped to 0. `hook_homing` makes `0x4AF849` and `0x4AFBF4` use `[0x6DC608 + [obj+0x6C]*4]` instead. A search found no other direct store of a player pointer, but pointers passed on indirectly would not show in it.
 - **Open:** ship vanishes briefly on a swap; position and power carry-over unchecked; no cooldown; bosses, later stages' dialogue, continue, player 2 joining and an Original Arcade run untested.
 - The patcher page carries this DLL.
+
+- **No `release/` folder (removed 2026-12-27 at the user's request):** the build writes `work/build/d3d8.dll`; `patcher/embed_dll.py` reads it from there.
 
 ## Rules
 

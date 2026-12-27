@@ -25,7 +25,15 @@ Modelled on the Xbox 360 version: one player takes two characters and swaps betw
 - Your partner takes over right where you are, shown as a white silhouette with rising sparkles.
 - A shield protects you for about 2 seconds.
 - Every enemy bullet turns into a coin, and all coins fly to you and are collected.
+- Your life and bombs carry over to your partner.
+- You cannot swap while being hit or while arriving on screen.
 - There is a 5 second cooldown before you can swap again.
+
+**Coin counter**
+
+- A spinning coin and a total sit where the 2P prompt was, in the score's own digits. They hide and fade along with the score, for example during dialogue.
+- Each coin is worth 1000 times the multiplier in force when you pick it up: x1 adds 1000, x8 adds 8000.
+- At the stage result the total drains into your score.
 
 ## Patching the game (web patcher)
 
@@ -33,7 +41,7 @@ Patch your own copy with the **[Web Patcher](https://iamthechuckster.github.io/C
 
 ## Using the shim
 
-1. Copy `release/d3d8.dll` into your game folder, next to `game.exe`. `game.exe` is not modified.
+1. Get `d3d8.dll` from the web patcher's download, or build it (see Building), and put it in your game folder next to `game.exe`. The shim on its own does not modify `game.exe`.
 2. Run `game.exe`.
 3. On the first run `s3_shim.ini` is created next to it; edit that file to change the options below.
 
@@ -73,7 +81,7 @@ On Windows with WSL (or any Linux) with `i686-w64-mingw32-gcc` installed:
 sh shim_src/build.sh
 ```
 
-The output is `release/d3d8.dll`. Notes for developers are in `dev_notes/dev_notes.md`.
+The output is `work/build/d3d8.dll`. Notes for developers are in `dev_notes/dev_notes.md`.
 
 ## Credits
 

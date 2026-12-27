@@ -1,10 +1,10 @@
-"""Put release/d3d8.dll and the shim's default s3_shim.ini (DEFAULT_INI in shim_src/shim.c) into
+"""Put work/build/d3d8.dll and the shim's default s3_shim.ini (DEFAULT_INI in shim_src/shim.c) into
 index.html. Run after every shim rebuild."""
 import base64, codecs, json, os, re
 root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 page = os.path.join(root, 'index.html')
 html = open(page, encoding='utf-8', newline='').read()
-b64 = base64.b64encode(open(os.path.join(root, 'release', 'd3d8.dll'), 'rb').read()).decode()
+b64 = base64.b64encode(open(os.path.join(root, 'work', 'build', 'd3d8.dll'), 'rb').read()).decode()
 new, n = re.subn(r'(// DLL_B64_BEGIN\r?\nconst DLL_B64 = ")[^"]*(")', lambda m: m.group(1) + b64 + m.group(2), html)
 assert n == 1, 'DLL markers not found in index.html'
 
