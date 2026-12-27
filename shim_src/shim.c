@@ -1973,6 +1973,14 @@ static void coin_after_draw(IDirect3DDevice8 *dev) {
             (f % 8) / 8.0f, (f / 8) / 8.0f, (f % 8 + 1) / 8.0f, (f / 8 + 1) / 8.0f);
 }
 
+/* The game's own coin pickup sound (id 0x55), with the volumes its pickup code at 0x4B004A passes. */
+static void coin_sound(void) {
+    if (!*(DWORD *)0x714EB8 && !*(DWORD *)0x714E9C) return;          /* the game has its sound off */
+    const int a = (int)(*(int *)0x714E94 * *(float *)0x61D850 * *(int *)0x675420);
+    const int b = (int)(*(int *)0x714E98 * *(float *)0x61D854);
+    ((void (__cdecl *)(void *, int, int, int))0x4015B0)(*(void **)0x6C9170, 0x55, a, b);
+}
+
 static void coin_overlay(IDirect3DDevice8 *dev)
 {
     static int selecting, loaded;
@@ -1987,6 +1995,7 @@ static void coin_overlay(IDirect3DDevice8 *dev)
 
     /* stage result: move the total into the score, a little each frame */
     static DWORD step;
+    static unsigned ticks;
     const int tally = g_tally && GetTickCount() - g_tally < 200;
     if (tally && g_coincount) {
         if (!step) step = (g_coincount / 1000 / 90 + 1) * 1000;    /* about a second and a half */
@@ -1994,8 +2003,20 @@ static void coin_overlay(IDirect3DDevice8 *dev)
         typedef void (__attribute__((thiscall)) *add_score_fn)(void *mgr, int player, int points);
         ((add_score_fn)0x48F980)((void *)0x714DF8, 0, (int)move);
         g_coincount -= move;
+        if (ticks++ % 5 == 0) coin_sound();                          /* a run of coin clinks while it counts */
     }
-    if (!g_coincount) step = 0;
+    if (!g_coincount) { step = 0; ticks = 0; }
+}
+
+/* the game's own cursor sound, played from its Data folder when the highlight moves */
+static void menu_sound(void) {
+    static char path[MAX_PATH + 64];
+    if (!path[0]) {
+        DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+        while (n && path[n - 1] != '\\') n--;
+        lstrcpyA(path + n, "Data\\Root\\Sound\\sys04.wav");
+    }
+    if (!PlaySoundA(path, NULL, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)) logf_("mode select: no cursor sound\n");
 }
 
 static void menu_overlay(IDirect3DDevice8 *dev)
@@ -2013,8 +2034,10 @@ static void menu_overlay(IDirect3DDevice8 *dev)
     if (!active && was) logf_("mode select: gone, choice %d\n", g_mssel);
     was = active;
     if (!active) return;
+    const int old = g_mssel;
     if (edge & (1u << IN_UP))   g_mssel = 0;
     if (edge & (1u << IN_DOWN)) g_mssel = 1;
+    if (g_mssel != old) menu_sound();
     *MS_CHOICE = (DWORD)g_mssel;
     ms_draw(dev);
 }

@@ -15,6 +15,10 @@ This is the PC shim only. There is no Arrange Mode yet.
 
 Modelled on the Xbox 360 version: one player takes two characters and swaps between them during play. It needs the patched `game.exe` from the web patcher. Original Arcade is left as it was.
 
+**Choosing the mode**
+
+- With a credit in, pick Original Arcade or Dramatic Change Mode with up and down; the cursor makes a sound as it moves.
+
 **Picking the pair**
 
 - Choose your first character and form, then your partner and form. The second pick opens a partner panel beside the first, with a pink **1P** cursor.
@@ -33,7 +37,7 @@ Modelled on the Xbox 360 version: one player takes two characters and swaps betw
 
 - A spinning coin and a total sit where the 2P prompt was, in the score's own digits. They hide and fade along with the score, for example during dialogue.
 - Each coin is worth 1000 times the multiplier in force when you pick it up: x1 adds 1000, x8 adds 8000.
-- At the stage result the total drains into your score.
+- At the stage result the total drains into your score, with the coin pickup sound repeating as it counts.
 
 ## Patching the game (web patcher)
 
